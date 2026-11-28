@@ -1,8 +1,10 @@
+#include <windows.h>
 #include "heist.h"
+#include <cstring>
 
-// ==========================================
-// TILERACK CLASS IMPLEMENTATION (Modules 5, 7 & 8)
-// ==========================================
+void setColor(int color) {
+    SetConsoleTextAttribute(GetStdHandle(STD_OUTPUT_HANDLE), color);
+}
 
 // Initializes DynamicArray<Tile> with the given capacity.
 // Sets initial tile count to zero.
@@ -18,11 +20,7 @@ TileRack::TileRack(int cap) : tiles((cap > 0) ? cap : 7) {
 TileRack::TileRack(const TileRack& other) : tiles(other.tiles) {
     capacity = other.capacity;
     count = other.count;
-    // --- Old Raw DMA Commented Out ---
-    // tiles = new Tile[capacity];
-    // for (int i = 0; i < capacity; i++) {
-    //     tiles[i] = other.tiles[i];
-    // }
+
 }
 
 // Overloads assignment operator using DynamicArray<Tile> deep copy assignment.
@@ -220,16 +218,33 @@ bool Cottage::isLocationSearched(int index) const {
     if (index < 0 || index >= TOTAL_LOCATIONS) return false;
     return locations[index].locSearchFlag;
 }
+// Phase 4: Returns an already collected location clue.
+Clue Cottage::getLocationClue(int index) const {
+    if (index < 0 || index >= TOTAL_LOCATIONS) {
+        throw InvalidPositionException("Invalid location selection.");
+    }
 
-// Displays all 7 cottage locations along with their current search status.
-// Helps the detective track which rooms remain unvisited.
+    if (!locations[index].locSearchFlag) {
+        throw AlreadyVisitedException("This location has not been searched yet.");
+    }
+
+    return Clue(
+        locations[index].letterClueLoc,
+        locations[index].boardPosLoc,
+        locations[index].locRow
+    );
+}
+
 void Cottage::displayLocations() const {
     cout << "\nLocation Menu\n";
     for (int i = 0; i < TOTAL_LOCATIONS; i++) {
-        cout << "[" << (i + 1) << "] " << locations[i].locName
-            << " - " << (locations[i].locSearchFlag ? "Searched" : "NOT Searched") << endl;
+        cout << "[" << (i + 1) << "] " << locations[i].locName << " - ";
+        setColor(locations[i].locSearchFlag ? 10 : 12);
+        cout << (locations[i].locSearchFlag ? "Searched" : "NOT Searched") << endl;
+        setColor(7);
     }
 }
+
 
 // Searches a location by 0-based index and returns its Clue object.
 // Throws InvalidPositionException for invalid index or AlreadyVisitedException if already searched.
@@ -716,30 +731,53 @@ bool GameEngine::loadCharactersFromFile(const string& filename, int culpritColIn
 }
 
 void GameEngine::showMainMenu() {
+    setColor(11);
     cout << "\nTHE LOCKER HEIST MAIN MENU\n";
     cout << "[1] New Game\n";
     cout << "[2] View Leader/Score Board\n";
     cout << "[3] About\n";
     cout << "[4] Rules\n";
     cout << "[5] Exit\n";
+    setColor(7);
+}
+// ==========================================
+// PHASE 4: COMPLETE GAMEPLAY
+// ==========================================
+
+static string makeUpperCase(string word) {
+    for (int i = 0; i < (int)word.length(); i++) {
+        if (word[i] >= 'a' && word[i] <= 'z') {
+            word[i] = word[i] - 'a' + 'A';
+        }
+    }
+    return word;
 }
 
-// Initializes a new game session by loading culprit clues, locations, and characters.
-// Validates detective name so only letters, digits, '_' and '.' are accepted.
 void GameEngine::startNewGame() {
-    cout << "\nTHE LOCKER HEIST - NEW GAME\n";
-    cout << "Enter detective name (use underscore '_' or '.' for spaces): ";
+    setColor(11);
+    cout << "\n";
+    cout << "============================================\n";
+    cout << "             THE LOCKER HEIST\n";
+    cout << "============================================\n";
+    setColor(7);
+    cout << "\nEnter detective name: ";
     cin.ignore(1000, '\n');
     getline(cin, detectiveName);
 
+    // Validate detective name.
     bool isValid = false;
+
     while (!isValid) {
         isValid = !detectiveName.empty();
+
         for (int i = 0; i < (int)detectiveName.length(); i++) {
             char ch = detectiveName[i];
-            bool isAlphaNum = (ch >= 'A' && ch <= 'Z') ||
+
+            bool isAlphaNum =
+                (ch >= 'A' && ch <= 'Z') ||
                 (ch >= 'a' && ch <= 'z') ||
                 (ch >= '0' && ch <= '9');
+
             bool isAllowedSeparator = (ch == '_' || ch == '.');
 
             if (!isAlphaNum && !isAllowedSeparator) {
@@ -749,32 +787,836 @@ void GameEngine::startNewGame() {
         }
 
         if (!isValid) {
-            cout << "Invalid name! Please enter '_' or '.' for spaces (no other symbols/spaces): ";
+            cout << "Invalid name! Use letters, numbers, '_' or '.': ";
             getline(cin, detectiveName);
         }
     }
 
+    // Load the secret words and randomly select a culprit.
     string word1, word2;
+
     selectCulpritFromClueFile("clue.txt", word1, word2);
 
-    Cottage cottage;
-    cottage.loadLocationsFromFile("locations.txt", selectedCulpritCol);
+    // Load the eight characters.
     loadCharactersFromFile("characters.txt", selectedCulpritCol);
 
-    Detective det(detectiveName);
-    det.setCredibility(startingCredibility);
-    Scrabble scrabbleBoard;
-    scrabbleBoard.setTargetWords(word1, word2);
+    // CaseFile is the single owner of the active detective,
+    // cottage and Scrabble board.
+    CaseFile caseFile(detectiveName);
 
-    cout << "\nA culprit has been secretly chosen. The game begins!\n";
-    det.display();
-    det.displayRacks();
-    scrabbleBoard.displayBoard();
+    caseFile.setup(
+        "locations.txt",
+        selectedCulpritCol,
+        word1,
+        word2,
+        characters
+    );
+
+    Detective& detective = caseFile.getDetective();
+
+    detective.setCredibility(startingCredibility);
 
     currentCredibility = startingCredibility;
     turnsUsed = 0;
+
     state = GameState::Playing;
+
+    // Start the singleton game session.
+    GameSession* session = GameSession::getInstance();
+
+    session->startSession(detectiveName, selectedCulpritRole);
+
+    bool wordsSolved = false;
+    bool gameAbandoned = false;
+
+    string culpritName = "Unknown";
+
+    for (int i = 0; i < 8; i++) {
+        if (characters[i] != nullptr && characters[i]->getIsCulprit()) {
+            culpritName = characters[i]->getName();
+            break;
+        }
+    }
+
+    cout << "\nA secret culprit has been selected!";
+    cout << "\nYour investigation begins now, Detective.\n";
+
+    cout << "\nMaximum Turns: " << maxTurns;
+    cout << "\nStarting Credibility: " << currentCredibility << "\n";
+
+    // ==========================================
+    // MAIN GAME LOOP
+    // ==========================================
+
+    while (state == GameState::Playing) {
+
+        // Check losing conditions.
+        if (currentCredibility <= 0 || turnsUsed >= maxTurns) {
+            state = GameState::Lost;
+            break;
+        }
+
+        detective.setCredibility(currentCredibility);
+        setColor(11);
+        cout << "\n============================================\n";
+        cout << "               GAME MENU\n";
+        cout << "============================================\n";
+
+        cout << "[1] Visit a Location\n";
+        cout << "[2] Interview a Person\n";
+        cout << "[3] View Scrabble Board\n";
+        cout << "[4] Form a Word\n";
+        cout << "[5] Accuse a Suspect\n";
+        cout << "[6] Quit Game\n";
+        setColor(7);
+        cout << "\nTurns Left: " << maxTurns - turnsUsed;
+        cout << "\nCredibility: " << currentCredibility << "\n";
+
+        cout << "\nEnter your choice: ";
+
+        int choice;
+
+        if (!(cin >> choice)) {
+            cin.clear();
+            cin.ignore(1000, '\n');
+            cout << "\nInvalid input! Enter a number between 1 and 6.\n";
+            continue;
+        }
+
+        // ------------------------------------------
+        // OPTION 3: VIEW SCRABBLE BOARD
+        // This action does not consume a turn.
+        // ------------------------------------------
+
+        if (choice == 3) {
+            caseFile.getScrabble().displayBoard();
+            continue;
+        }
+
+        // ------------------------------------------
+        // OPTION 6: QUIT GAME
+        // ------------------------------------------
+
+        if (choice == 6) {
+            cout << "\nYou have abandoned the investigation.\n";
+            gameAbandoned = true;
+            state = GameState::Lost;
+            break;
+        }
+
+        // ------------------------------------------
+        // OPTION 1: VISIT A LOCATION
+        // ------------------------------------------
+
+        if (choice == 1) {
+
+            Cottage& cottage = caseFile.getCottage();
+
+            cottage.displayLocations();
+
+            cout << "\nSelect location (1-7): ";
+
+            int locationChoice;
+
+            if (!(cin >> locationChoice)) {
+                cin.clear();
+                cin.ignore(1000, '\n');
+                cout << "Invalid input!\n";
+                continue;
+            }
+
+            if (locationChoice < 1 || locationChoice > 7) {
+                cout << "Invalid location number!\n";
+                continue;
+            }
+
+            int index = locationChoice - 1;
+
+            // If already searched, allow the player to view the old clue.
+            if (cottage.isLocationSearched(index)) {
+
+                cout << "\nThis location has already been searched.\n";
+                cout << "Search it again to view the previous clue? (1 = Yes, 0 = No): ";
+
+                int again;
+
+                if (!(cin >> again)) {
+                    cin.clear();
+                    cin.ignore(1000, '\n');
+                    cout << "Invalid input!\n";
+                    continue;
+                }
+
+                if (again == 1) {
+                    Clue oldClue = cottage.getLocationClue(index);
+                    cout << "\nPreviously collected clue:\n";
+                    cout << oldClue << endl;
+                }
+                else {
+                    cout << "Returning to Game Menu.\n";
+                }
+
+                continue;
+            }
+
+            try {
+                SearchLocationAction action(caseFile, index);
+
+                cout << "\nSearching location...\n";
+
+                Clue clue = action.perform();
+
+                cout << "Clue collected: " << clue << endl;
+
+                turnsUsed++;
+                detective.useTurn();
+
+                session->logEvent("Visited location " + to_string(locationChoice));
+            }
+            catch (const GameException& e) {
+                cout << e.what() << endl;
+            }
+        }
+
+        // ------------------------------------------
+        // OPTION 2: INTERVIEW A PERSON
+        // ------------------------------------------
+
+        else if (choice == 2) {
+
+            cout << "\n============================================\n";
+            cout << "              CHARACTER MENU\n";
+            cout << "============================================\n";
+
+            for (int i = 0; i < 8; i++) {
+
+                cout << "[" << (i + 1) << "] "
+                    << characters[i]->getName()
+                    << " (" << characters[i]->getRole() << ") - "
+                    << (characters[i]->isInterviewed()
+                        ? "Interviewed"
+                        : "Not Interviewed")
+                    << endl;
+            }
+
+            cout << "\nSelect a person to interview (1-8): ";
+
+            int characterChoice;
+
+            if (!(cin >> characterChoice)) {
+                cin.clear();
+                cin.ignore(1000, '\n');
+                cout << "Invalid input!\n";
+                continue;
+            }
+
+            if (characterChoice < 1 || characterChoice > 8) {
+                cout << "Invalid character number!\n";
+                continue;
+            }
+
+            int index = characterChoice - 1;
+
+            Character* selectedCharacter = characters[index];
+
+            // Allow viewing the previously collected clue.
+            if (selectedCharacter->isInterviewed()) {
+
+                cout << "\nThis person has already been interviewed.\n";
+
+                cout << "Interview again to view the previous clue? (1 = Yes, 0 = No): ";
+
+                int again;
+
+                if (!(cin >> again)) {
+                    cin.clear();
+                    cin.ignore(1000, '\n');
+                    cout << "Invalid input!\n";
+                    continue;
+                }
+
+                if (again == 1) {
+                    Clue oldClue = selectedCharacter->getClue();
+
+                    cout << "\nPreviously collected clue:\n";
+                    cout << oldClue << endl;
+                }
+                else {
+                    cout << "Returning to Game Menu.\n";
+                }
+
+                continue;
+            }
+
+            try {
+                InterviewAction action(caseFile, index);
+
+                cout << "\nInterviewing "
+                    << selectedCharacter->getName() << "...\n";
+
+                Clue clue = action.perform();
+
+                cout << "Clue collected: " << clue << endl;
+
+                turnsUsed++;
+                detective.useTurn();
+
+                session->logEvent(
+                    "Interviewed " + selectedCharacter->getName()
+                );
+            }
+            catch (const GameException& e) {
+                cout << e.what() << endl;
+            }
+        }
+
+        // ------------------------------------------
+        // OPTION 4: FORM THE WORDS
+        // ------------------------------------------
+
+        else if (choice == 4) {
+
+            Scrabble& board = caseFile.getScrabble();
+
+            if (!board.isRowComplete(WordRow::Word1) ||
+                !board.isRowComplete(WordRow::Word2)) {
+
+                cout << "\nBoth rows must be completely filled before forming words.\n";
+
+                board.displayBoard();
+
+                continue;
+            }
+
+            if (wordsSolved) {
+                cout << "\nYou have already solved both words.\n";
+                cout << "Now identify the culprit!\n";
+                continue;
+            }
+
+            cout << "\n============================================\n";
+            cout << "             FORM THE WORDS\n";
+            cout << "============================================\n";
+
+            board.displayBoard();
+
+            string enteredWord1;
+            string enteredWord2;
+
+            cout << "\nEnter Word 1: ";
+            cin >> enteredWord1;
+
+            cout << "Enter Word 2: ";
+            cin >> enteredWord2;
+
+            turnsUsed++;
+            detective.useTurn();
+
+            enteredWord1 = makeUpperCase(enteredWord1);
+            enteredWord2 = makeUpperCase(enteredWord2);
+
+            if (enteredWord1 == makeUpperCase(word1) &&
+                enteredWord2 == makeUpperCase(word2)) {
+
+                wordsSolved = true;
+
+                cout << "\n============================================\n";
+                cout << "             WORDS SOLVED!\n";
+                cout << "============================================\n";
+
+                cout << "\nWord 1: " << word1;
+                cout << "\nWord 2: " << word2;
+
+                cout << "\n\nThe words reveal the culprit's role: "
+                    << selectedCulpritRole << endl;
+
+                cout << "\nThe culprit is: " << culpritName << endl;
+
+                session->logEvent("Both secret words solved.");
+            }
+            else {
+
+                currentCredibility -= wrongWordPenalty;
+
+                if (currentCredibility < 0) {
+                    currentCredibility = 0;
+                }
+
+                detective.setCredibility(currentCredibility);
+                setColor(12);
+                cout << "\nIncorrect words!\n";
+                cout << "Credibility reduced by " << wrongWordPenalty << ".\n";
+                cout << "Remaining credibility: " << currentCredibility << endl;
+                setColor(7);
+                session->logEvent("Incorrect word attempt.");
+            }
+        }
+
+        // ------------------------------------------
+        // OPTION 5: ACCUSE A SUSPECT
+        // ------------------------------------------
+
+        else if (choice == 5) {
+
+            cout << "\n============================================\n";
+            cout << "              ACCUSE A SUSPECT\n";
+            cout << "============================================\n";
+
+            cout << "Select the person you believe is the culprit:\n\n";
+
+            // Victim is not included in the accusation list.
+            for (int i = 1; i < 8; i++) {
+                cout << "[" << i << "] "
+                    << characters[i]->getName()
+                    << " (" << characters[i]->getRole() << ")\n";
+            }
+
+            cout << "\nYour accusation: ";
+
+            int accusation;
+
+            if (!(cin >> accusation)) {
+                cin.clear();
+                cin.ignore(1000, '\n');
+                cout << "Invalid input!\n";
+                continue;
+            }
+
+            if (accusation < 1 || accusation > 7) {
+                cout << "Invalid suspect number!\n";
+                continue;
+            }
+
+            // Accusation is a game action and consumes one turn.
+            turnsUsed++;
+            detective.useTurn();
+
+            Character* accusedCharacter = characters[accusation];
+
+            if (accusedCharacter->getIsCulprit()) {
+
+                cout << "\n============================================\n";
+                cout << "                 YOU WIN!\n";
+                cout << "============================================\n";
+
+                cout << "\nExcellent investigation, Detective!\n";
+                cout << "You correctly identified " << accusedCharacter->getName();
+                cout << " as the culprit.\n";
+
+                state = GameState::Won;
+
+                session->logEvent("Correct culprit accusation.");
+            }
+            else {
+
+                currentCredibility -= wrongTurnPenalty;
+
+                if (currentCredibility < 0) {
+                    currentCredibility = 0;
+                }
+
+                detective.setCredibility(currentCredibility);
+
+                cout << "\nWrong accusation!\n";
+                cout << "Credibility reduced by " << wrongTurnPenalty << ".\n";
+                setColor(12);
+                cout << "Remaining credibility: " << currentCredibility << endl;
+                setColor(7);
+                session->logEvent("Wrong culprit accusation.");
+            }
+        }
+
+        // ------------------------------------------
+        // INVALID GAME MENU CHOICE
+        // ------------------------------------------
+
+        else {
+            cout << "\nInvalid choice! Select a number between 1 and 6.\n";
+        }
+
+        // Synchronize the detective's credibility.
+        detective.setCredibility(currentCredibility);
+
+        // Check losing conditions after each action.
+        if (currentCredibility <= 0 || turnsUsed >= maxTurns) {
+
+            if (state != GameState::Won) {
+                state = GameState::Lost;
+            }
+        }
+    }
+
+    // ==========================================
+    // PHASE 4: GAME COMPLETION
+    // ==========================================
+
+    cout << "\n============================================\n";
+
+    string result;
+
+    if (state == GameState::Won) {
+        result = "WIN";
+        setColor(10);
+        cout << "                 YOU WIN!\n";
+    }
+    else {
+        result = "LOSE";
+        setColor(12);
+        cout << "                 YOU LOSE!\n";
+    }
+    setColor(7);
+    cout << "============================================\n";
+
+    cout << "\nDetective: " << detectiveName;
+    cout << "\nCulprit: " << culpritName;
+    cout << "\nCulprit Role: " << selectedCulpritRole;
+    cout << "\nTurns Used: " << turnsUsed;
+    cout << "\nTurns Left: " << maxTurns - turnsUsed;
+    cout << "\nCredibility Left: " << currentCredibility << endl;
+
+    if (gameAbandoned) {
+        cout << "\nYou chose to quit the investigation.\n";
+    }
+
+    // Get current date.
+    time_t now = time(0);
+    tm localTime;
+
+    char dateBuffer[20];
+
+    if (localtime_s(&localTime, &now) == 0) {
+        strftime(dateBuffer, sizeof(dateBuffer), "%Y-%m-%d", &localTime);
+    }
+    else {
+        dateBuffer[0] = 'U';
+        dateBuffer[1] = 'n';
+        dateBuffer[2] = 'k';
+        dateBuffer[3] = 'n';
+        dateBuffer[4] = 'o';
+        dateBuffer[5] = 'w';
+        dateBuffer[6] = '\0';
+    }
+
+    // Save result to scoreboard.
+    try {
+        scoreBoard.addScore(
+            detectiveName,
+            result,
+            currentCredibility,
+            maxTurns - turnsUsed,
+            selectedCulpritRole,
+            dateBuffer
+        );
+
+        cout << "\nGame result saved to leader/scoreBoard.txt.\n";
+    }
+    catch (const GameException& e) {
+        cout << "\n" << e.what() << endl;
+    }
+
+    session->displaySessionSummary();
+
+    cout << "\nReturning to Main Menu...\n";
+
+    state = GameState::Menu;
 }
+
+
 
 GameState GameEngine::getState() const { return state; }
 void GameEngine::setState(GameState newState) { state = newState; }
+
+// ==========================================
+// OPERATOR OVERLOADING IMPLEMENTATION (Module 11)
+// ==========================================
+
+bool operator==(const Clue& first, const Clue& second) {
+    return first.clueLetter == second.clueLetter &&
+        first.cluePosition == second.cluePosition &&
+        first.clueRow == second.clueRow;
+}
+
+bool operator!=(const Clue& first, const Clue& second) {
+    return !(first == second);
+}
+
+ostream& operator<<(ostream& out, const Clue& clue) {
+    out << "Letter '" << clue.clueLetter << "' at position " << clue.cluePosition
+        << " of Word " << (clue.clueRow == WordRow::Word1 ? 1 : 2);
+    return out;
+}
+
+ostream& operator<<(ostream& out, const Character& character) {
+    out << character.getRole() << ": " << character.getName()
+        << " (" << character.getNationality() << ")";
+    return out;
+}
+
+TileRack& operator+=(TileRack& rack, const Clue& clue) {
+    rack.addTile(clue);
+    return rack;
+}
+
+// ==========================================
+// GAMESESSION IMPLEMENTATION (Module 12)
+// ==========================================
+
+// The single instance starts as nullptr until someone asks for it.
+GameSession* GameSession::instance = nullptr;
+
+// Creates an empty session with room for 50 log messages.
+GameSession::GameSession() : eventLog(50) {
+    detectiveName = "";
+    culpritRole = "";
+    eventCount = 0;
+}
+
+GameSession::~GameSession() {
+}
+
+// Creates the session the first time, then always returns the same one.
+GameSession* GameSession::getInstance() {
+    if (instance == nullptr) {
+        instance = new GameSession();
+    }
+    return instance;
+}
+
+// Deletes the single session and resets the pointer.
+void GameSession::destroyInstance() {
+    delete instance;
+    instance = nullptr;
+}
+
+// Starts a fresh session for a new game and clears the old log.
+void GameSession::startSession(const string& name, const string& role) {
+    detectiveName = name;
+    culpritRole = role;
+    eventCount = 0;
+}
+
+// Saves one message in the log. If the log is full the message is ignored.
+void GameSession::logEvent(const string& message) {
+    if (eventCount >= eventLog.getSize()) {
+        return;
+    }
+    eventLog.set(eventCount, message);
+    eventCount++;
+}
+
+// Prints the detective, the culprit role and every logged event.
+void GameSession::displaySessionSummary() const {
+    cout << "\nGame Session Summary\n";
+    cout << "Detective: " << detectiveName << endl;
+    cout << "Culprit role: " << culpritRole << endl;
+    cout << "Events logged: " << eventCount << endl;
+    for (int i = 0; i < eventCount; i++) {
+        cout << "  " << (i + 1) << ". " << eventLog.get(i) << endl;
+    }
+}
+
+// ==========================================
+// CASEFILE IMPLEMENTATION (Module 10 & 11)
+// ==========================================
+
+// Builds the Detective inside the CaseFile (composition) and clears the suspect pointers.
+CaseFile::CaseFile(string detectiveName) : detective(detectiveName) {
+    actionCount = 0;
+    for (int i = 0; i < 8; i++) {
+        suspects[i] = nullptr;
+    }
+}
+
+// Loads the cottage, sets the secret words and remembers the roster (aggregation).
+void CaseFile::setup(const string& locationsFile, int culpritCol, const string& word1, const string& word2, Character* roster[8]) {
+    cottage.loadLocationsFromFile(locationsFile, culpritCol);
+    scrabble.setTargetWords(word1, word2);
+    for (int i = 0; i < 8; i++) {
+        suspects[i] = roster[i];
+    }
+}
+
+Detective& CaseFile::getDetective() { return detective; }
+Cottage& CaseFile::getCottage() { return cottage; }
+Scrabble& CaseFile::getScrabble() { return scrabble; }
+int CaseFile::getActionCount() const { return actionCount; }
+
+// Returns the character at the 0-based index, or throws if the index is wrong.
+Character* CaseFile::getCharacter(int index) const {
+    if (index < 0 || index >= 8 || suspects[index] == nullptr) {
+        throw InvalidPositionException("Invalid character selection index: " + to_string(index + 1));
+    }
+    return suspects[index];
+}
+
+// Prefix ++ : increase first, then return this object.
+CaseFile& CaseFile::operator++() {
+    actionCount++;
+    return *this;
+}
+
+// Postfix ++ : keep a copy of the old state, increase, then return the old copy.
+CaseFile CaseFile::operator++(int) {
+    CaseFile oldState(*this);
+    actionCount++;
+    return oldState;
+}
+
+// Prints a short summary of the whole case.
+ostream& operator<<(ostream& out, const CaseFile& caseFile) {
+    int searched = 0;
+    for (int i = 0; i < caseFile.cottage.getLocationCount(); i++) {
+        if (caseFile.cottage.isLocationSearched(i)) {
+            searched++;
+        }
+    }
+
+    int interviewed = 0;
+    for (int i = 0; i < 8; i++) {
+        if (caseFile.suspects[i] != nullptr && caseFile.suspects[i]->isInterviewed()) {
+            interviewed++;
+        }
+    }
+
+    out << "Case File | Detective: " << caseFile.detective.getName()
+        << " | Actions: " << caseFile.actionCount
+        << " | Locations searched: " << searched << "/" << caseFile.cottage.getLocationCount()
+        << " | Interviewed: " << interviewed << "/8";
+    return out;
+}
+
+// ==========================================
+// INVESTIGATION ACTIONS IMPLEMENTATION (Module 9)
+// ==========================================
+
+SearchLocationAction::SearchLocationAction(CaseFile& file, int index)
+    : caseFile(file), locationIndex(index) {
+}
+
+// Searches the location, stores the clue on the rack and board, and logs it.
+Clue SearchLocationAction::perform() {
+    Clue clue = caseFile.getCottage().searchLocation(locationIndex);
+    caseFile.getDetective().collectClue(clue);
+    caseFile.getScrabble().placeAndRevealLetter(clue);
+    caseFile++;
+
+    ostringstream message;
+    message << "Searched location #" << (locationIndex + 1) << " -> " << clue;
+    GameSession::getInstance()->logEvent(message.str());
+    return clue;
+}
+
+string SearchLocationAction::describe() const {
+    return "Search location #" + to_string(locationIndex + 1);
+}
+
+// Finds the character now, so a wrong index is caught when the action is created.
+InterviewAction::InterviewAction(CaseFile& file, int characterIndex)
+    : caseFile(file), target(file.getCharacter(characterIndex)) {
+}
+
+// Asks the character for a clue (polymorphic call), stores it, and logs it.
+Clue InterviewAction::perform() {
+    if (target->isInterviewed()) {
+        throw AlreadyVisitedException(target->getName() + " has already been interviewed.");
+    }
+
+    Clue clue = target->getClue();
+    caseFile.getDetective().collectClue(clue);
+    caseFile.getScrabble().placeAndRevealLetter(clue);
+    target->setInterviewed(true);
+    ++caseFile;
+
+    ostringstream message;
+    message << "Interviewed " << target->getName() << " -> " << clue;
+    GameSession::getInstance()->logEvent(message.str());
+    return clue;
+}
+
+string InterviewAction::describe() const {
+    return "Interview " + target->getName() + " (" + target->getRole() + ")";
+}
+
+// ==========================================
+// PHASE 3 DEMO
+// ==========================================
+
+// Gives the culprit role name for a column number used in the text files.
+static string getRoleName(int column) {
+    string roles[7] = { "Cook", "Guard", "Servant", "Partner 1", "Partner 2", "PA", "Child" };
+    if (column < 1 || column > 7) {
+        return "Unknown";
+    }
+    return roles[column - 1];
+}
+
+// Runs a small investigation to show Modules 9, 10, 11 and 12 working together.
+void runPhase3Demo(const string& detectiveName, const string& word1, const string& word2, int culpritCol, Character* roster[8]) {
+    cout << "\n--- PHASE 3 DEMO ---\n";
+
+    // Module 12: one shared session for the whole program.
+    GameSession* session = GameSession::getInstance();
+    session->startSession(detectiveName, getRoleName(culpritCol));
+
+    // Module 10: the CaseFile owns the detective, cottage and board.
+    CaseFile caseFile(detectiveName);
+    caseFile.setup("locations.txt", culpritCol, word1, word2, roster);
+
+    // Module 9: display() is virtual, so each role prints itself differently.
+    cout << "\nRoster (polymorphic display and operator<<):\n";
+    for (int i = 0; i < 8; i++) {
+        roster[i]->display();
+        cout << "   " << *roster[i] << endl;
+    }
+
+    // Module 9: base class pointers hold different action types.
+    InvestigationAction* actions[6];
+    actions[0] = new SearchLocationAction(caseFile, 2);
+    actions[1] = new SearchLocationAction(caseFile, 4);
+    actions[2] = new SearchLocationAction(caseFile, 2);   // repeated on purpose
+    actions[3] = new InterviewAction(caseFile, 1);
+    actions[4] = new InterviewAction(caseFile, 3);
+    actions[5] = new InterviewAction(caseFile, 1);        // repeated on purpose
+
+    cout << "\nInvestigation:\n";
+    for (int i = 0; i < 6; i++) {
+        cout << "\n> " << actions[i]->describe() << endl;
+        try {
+            Clue result = actions[i]->perform();
+            cout << "Result: " << result << endl;
+        }
+        catch (const GameException& e) {
+            cout << e.what() << endl;
+        }
+    }
+
+    for (int i = 0; i < 6; i++) {
+        delete actions[i];
+    }
+
+    cout << "\n" << caseFile << endl;
+    caseFile.getDetective().displayRacks();
+    caseFile.getScrabble().displayBoard();
+
+    // Module 11: == and != on clues.
+    Clue firstClue = roster[0]->getClue();
+    Clue secondClue = roster[1]->getClue();
+    cout << "\nClue 1: " << firstClue << endl;
+    cout << "Clue 2: " << secondClue << endl;
+    cout << "Clue 1 == Clue 1 ? " << (firstClue == firstClue ? "Yes" : "No") << endl;
+    cout << "Clue 1 != Clue 2 ? " << (firstClue != secondClue ? "Yes" : "No") << endl;
+
+    // Module 11: += adds a clue to a rack.
+    TileRack demoRack(8);
+    try {
+        demoRack += roster[7]->getClue();
+        cout << "\nAfter demoRack += clue:\n";
+        demoRack.displayRack();
+    }
+    catch (const GameException& e) {
+        cout << e.what() << endl;
+    }
+
+    session->displaySessionSummary();
+    cout << "--- END OF PHASE 3 DEMO ---\n";
+}

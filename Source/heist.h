@@ -1,3 +1,5 @@
+
+
 #ifndef HEIST_H
 #define HEIST_H
 
@@ -35,7 +37,7 @@ enum WordRow {
     Word1 = 1,
     Word2
 };
-
+void setColor(int color);   // 7=white 10=green 11=cyan 12=red 14=yellow
 // ==========================================
 // STRUCTURES (Module 1 & Module 5)
 // ==========================================
@@ -445,6 +447,7 @@ public:
     bool loadLocationsFromFile(const string& filename, int culpritColIndex);
     int getLocationCount() const;
     bool isLocationSearched(int index) const;
+    Clue getLocationClue(int index) const;
     void displayLocations() const;
     Clue searchLocation(int index);
 };
@@ -594,4 +597,129 @@ public:
     FileAccessException(const string& msg) : GameException(msg) {}
 };
 
-#endif // HEIST_H
+// ==========================================
+// OPERATOR OVERLOADING - NON-MEMBER FUNCTIONS (Module 11)
+// ==========================================
+
+// Two clues are equal when letter, position and word row all match.
+bool operator==(const Clue& first, const Clue& second);
+
+// Two clues are different when they are not equal.
+bool operator!=(const Clue& first, const Clue& second);
+
+// Prints a clue like: Letter 'A' at position 3 of Word 1
+ostream& operator<<(ostream& out, const Clue& clue);
+
+// Prints a character like: Cook: Mr.Enzo (Italian)
+ostream& operator<<(ostream& out, const Character& character);
+
+// Adds a clue to a TileRack using += (calls addTile, exceptions pass through).
+TileRack& operator+=(TileRack& rack, const Clue& clue);
+
+// ==========================================
+// SINGLETON: GameSession (Module 12)
+// ==========================================
+
+// Only one GameSession can exist in the whole program.
+// It remembers the detective, the culprit role and a log of events.
+class GameSession {
+private:
+    static GameSession* instance;
+    string detectiveName;
+    string culpritRole;
+    DynamicArray<string> eventLog;
+    int eventCount;
+
+    // Private constructor, copy constructor, assignment and destructor
+    // stop anyone from creating or copying a second GameSession.
+    GameSession();
+    GameSession(const GameSession& other);
+    GameSession& operator=(const GameSession& other);
+    ~GameSession();
+
+public:
+    static GameSession* getInstance();
+    static void destroyInstance();
+
+    void startSession(const string& name, const string& role);
+    void logEvent(const string& message);
+    void displaySessionSummary() const;
+};
+
+// ==========================================
+// CLASS RELATIONSHIPS: CaseFile (Module 10)
+// ==========================================
+
+// CaseFile keeps one investigation together.
+// COMPOSITION: it owns a Detective, a Cottage and a Scrabble board (they die with it).
+// AGGREGATION: it only points to the 8 Characters, GameEngine owns and deletes them.
+class CaseFile {
+private:
+    Detective detective;
+    Cottage cottage;
+    Scrabble scrabble;
+    Character* suspects[8];
+    int actionCount;
+
+public:
+    CaseFile(string detectiveName);
+
+    void setup(const string& locationsFile, int culpritCol, const string& word1, const string& word2, Character* roster[8]);
+
+    Detective& getDetective();
+    Cottage& getCottage();
+    Scrabble& getScrabble();
+    Character* getCharacter(int index) const;
+    int getActionCount() const;
+
+    // Prefix and postfix ++ both increase the number of completed actions.
+    CaseFile& operator++();
+    CaseFile operator++(int);
+
+    friend ostream& operator<<(ostream& out, const CaseFile& caseFile);
+};
+
+// ==========================================
+// POLYMORPHISM: Investigation actions (Module 9)
+// ==========================================
+
+// Abstract base class: every investigation step must be able to perform() and describe() itself.
+class InvestigationAction {
+public:
+    virtual ~InvestigationAction() {}
+    virtual Clue perform() = 0;
+    virtual string describe() const = 0;
+};
+
+// Searches one cottage location and puts the clue on the rack and the board.
+class SearchLocationAction : public InvestigationAction {
+private:
+    CaseFile& caseFile;
+    int locationIndex;
+
+public:
+    SearchLocationAction(CaseFile& file, int index);
+    Clue perform() override;
+    string describe() const override;
+};
+
+// Interviews one character and puts the clue on the rack and the board.
+class InterviewAction : public InvestigationAction {
+private:
+    CaseFile& caseFile;
+    Character* target;
+
+public:
+    InterviewAction(CaseFile& file, int characterIndex);
+    Clue perform() override;
+    string describe() const override;
+};
+
+// ==========================================
+// PHASE 3 DEMO (temporary, Phase 4 will replace it with real gameplay)
+// ==========================================
+
+// Shows Modules 9 to 12 working together once a new game has started.
+void runPhase3Demo(const string& detectiveName, const string& word1, const string& word2, int culpritCol, Character* roster[8]);
+
+#endif // HEIST_H#pragma once

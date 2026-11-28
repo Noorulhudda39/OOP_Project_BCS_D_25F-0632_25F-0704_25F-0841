@@ -1,6 +1,7 @@
 #include "heist.h"
-
+void testSFML();
 int main() {
+    testSFML();
     GameEngine engine;
 
     // Catch startup file exceptions if rules.txt is missing or corrupted
@@ -56,5 +57,6 @@ int main() {
         }
     } while (engine.getState() != GameState::Exit);
 
+    GameSession::destroyInstance();
     return 0;
 }
